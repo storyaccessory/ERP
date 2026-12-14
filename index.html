@@ -14144,22 +14144,8 @@ async function _devFinalizeTaskComplete(projectId, taskId, reviewResults, opts =
       t.order_num = newOrder;
     }
 
-    // Step 2: 把 insertBefore 以後「尚未完成」的 task 的 due_date 往後推 totalShiftDays 個工作天
-    for (const t of shiftOrderTasks) {
-      if (t.status === '完成' || t.status === '取消') continue;
-      if (!t.due_date) continue;
-      try {
-        const newDue = _shiftWorkdays(t.due_date, totalShiftDays);
-        if (newDue && newDue !== t.due_date) {
-          await _devApplyDateChange(t.id, t.due_date, newDue, {
-            source: 'rerun_shift',
-            reason: `因 ${task?.step_name||'審查'} 退回重做 · 整體延後 ${totalShiftDays} 工作天`,
-            shiftBaseline: false,
-          });
-          t.due_date = newDue;
-        }
-      } catch(e) { console.warn('[v2 shift due]', e); }
-    }
+    // Step 2: 下游任務 due_date 不再自動往後推
+    // 原因:每輪 reject 都自動 +N 天會累積爆炸,改由 PM 之後用「⚡ PM 處理」視情況順延
 
     // Step 3: 在 insertBefore 位置插入 v2 任務(日期從完成日依序累加各自的工作天)
     const inserts = [];
@@ -15346,29 +15332,29 @@ window._devHandleTimingChange = function(projectId, taskId, deltaDays, completio
         if (!confirm('沒勾任何任務,要只標記完成不順延嗎?')) return;
       }
 
-      // 若選「依模板重排」:以完成日期為起點,保留此專案成立時自訂的區間
-      // 取 expected_date 作為「專案當初自訂的工作天間隔」基準,每一步往下累加該間隔
+      // 若選「依模板重排」:以完成日期為起點,依 PIPELINE_TEMPLATES 的 step.days 一步步累加
       let reflowMap = null;
       if (mode === 'reflow') {
         reflowMap = {};
         const baseDate = completionDate || _localToday();
         const pipelines = [...new Set(toShift.map(t => t.pipeline))];
         for (const pl of pipelines) {
-          // 撈同 pipeline、main step、順序在 task 之後的所有任務(包含 toShift 之外的,因為重算要連鎖算下去)
-          const downstream = (p.dev_tasks||[])
-            .filter(dt => dt.pipeline === pl && dt.step_group === 'main' && (dt.order_num||0) > (task.order_num||0))
-            .sort((a,b) => (a.order_num||0) - (b.order_num||0));
-          let prevExpected = task.expected_date || task.due_date;
-          let prevNewDate = baseDate;
+          const tpl = PIPELINE_TEMPLATES[pl];
+          if (!tpl?.main) continue;
+          // 找當前任務在模板裡的 index(跳過 v2 重做字樣,用 step_key)
+          const startIdx = tpl.main.findIndex(s => s.key === task.step_key);
+          if (startIdx < 0) continue;
+          let cursor = new Date(baseDate + 'T00:00:00');
           const dateByKey = {};
-          for (const dt of downstream) {
-            const gap = (prevExpected && dt.expected_date)
-              ? Math.max(0, _workdaysDiff(prevExpected, dt.expected_date))  // 保留專案當初自訂的工作天間隔
-              : 1;
-            const newD = _shiftWorkdays(prevNewDate, gap);
-            dateByKey[dt.step_key] = newD;
-            prevExpected = dt.expected_date || prevExpected;
-            prevNewDate = newD;
+          for (let i = startIdx + 1; i < tpl.main.length; i++) {
+            const step = tpl.main[i];
+            const stepStart = step.after && dateByKey[step.after]
+              ? new Date(dateByKey[step.after] + 'T00:00:00')
+              : new Date(cursor);
+            const dueD = addWorkdays(stepStart, step.days || 1);
+            const dueStr = `${dueD.getFullYear()}-${String(dueD.getMonth()+1).padStart(2,'0')}-${String(dueD.getDate()).padStart(2,'0')}`;
+            dateByKey[step.key] = dueStr;
+            if (!step.parallel && !step.after) cursor = dueD;
           }
           reflowMap[pl] = dateByKey;
         }
@@ -15415,25 +15401,26 @@ window._devHandleTimingChange = function(projectId, taskId, deltaDays, completio
   // 隨 mode 切換即時重算「新日期」預覽
   setTimeout(() => {
     const _basePreview = completionDate || _localToday();
-    // 先算 reflow 用的 dateByKey(保留此專案 expected_date 間隔)
+    // reflow 預覽:依 PIPELINE_TEMPLATES 的 step.days 從完成日往後累加
     const _buildReflowMap = () => {
       const result = {};
       const pls = [...new Set(laterTasks.map(t => t.pipeline).filter(Boolean))];
       for (const pl of pls) {
-        const downstream = (p.dev_tasks||[])
-          .filter(dt => dt.pipeline === pl && dt.step_group === 'main' && (dt.order_num||0) > (task.order_num||0))
-          .sort((a,b) => (a.order_num||0) - (b.order_num||0));
-        let prevExpected = task.expected_date || task.due_date;
-        let prevNewDate = _basePreview;
+        const tpl = PIPELINE_TEMPLATES[pl];
+        if (!tpl?.main) continue;
+        const startIdx = tpl.main.findIndex(s => s.key === task.step_key);
+        if (startIdx < 0) continue;
+        let cursor = new Date(_basePreview + 'T00:00:00');
         const map = {};
-        for (const dt of downstream) {
-          const gap = (prevExpected && dt.expected_date)
-            ? Math.max(0, _workdaysDiff(prevExpected, dt.expected_date))
-            : 1;
-          const newD = _shiftWorkdays(prevNewDate, gap);
-          map[dt.step_key] = newD;
-          prevExpected = dt.expected_date || prevExpected;
-          prevNewDate = newD;
+        for (let i = startIdx + 1; i < tpl.main.length; i++) {
+          const step = tpl.main[i];
+          const stepStart = step.after && map[step.after]
+            ? new Date(map[step.after] + 'T00:00:00')
+            : new Date(cursor);
+          const dueD = addWorkdays(stepStart, step.days || 1);
+          const dueStr = `${dueD.getFullYear()}-${String(dueD.getMonth()+1).padStart(2,'0')}-${String(dueD.getDate()).padStart(2,'0')}`;
+          map[step.key] = dueStr;
+          if (!step.parallel && !step.after) cursor = dueD;
         }
         result[pl] = map;
       }
