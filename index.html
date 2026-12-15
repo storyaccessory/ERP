@@ -13503,11 +13503,11 @@ function _renderDevTaskRow(task, project) {
         // 副日期:只在 due≠expected 時顯示(原定 + delta,純顯示不可改)
         let subLineHtml = '';
         if (base && cur && base !== cur && !isCancelled) {
-          const delta = _daysDiff(base, cur);  // 正=被推,負=被拉前
+          const delta = _workdaysDiff(base, cur);  // 正=被推,負=被拉前(工作天)
           const sign = delta > 0 ? '+' : '';
           const color = delta > 0 ? '#b08968' : '#1565c0';
           const mmdd = base.slice(5).replace('-', '/');
-          subLineHtml = `<div style="font-size:10px;color:${color};margin-top:2px;line-height:1.3" title="專案成立時排定 ${base} · 目前 ${delta>0?'被推':'被拉前'} ${Math.abs(delta)} 天">原定 ${mmdd} ${sign}${delta} 天</div>`;
+          subLineHtml = `<div style="font-size:10px;color:${color};margin-top:2px;line-height:1.3" title="專案成立時排定 ${base} · 目前 ${delta>0?'被推':'被拉前'} ${Math.abs(delta)} 工作天">原定 ${mmdd} ${sign}${delta} 工作天</div>`;
         }
         const borderCol = 'var(--border)';
         const _logCount = Array.isArray(task.date_change_log) ? task.date_change_log.length : 0;
@@ -14330,10 +14330,10 @@ window._devToggleTaskDone = async function(taskId, checked) {
       completed_at: completionIso,
       completed_by: state.user?.id||null,
     };
-    // 延遲 >3 天(vs baseline/expected_date)→ 請他寫一句原因,之後查 KPI 用
+    // 延遲 >3 工作天(vs baseline/expected_date)→ 請他寫一句原因,之後查 KPI 用
     if (task.expected_date) {
-      const _lateDays = _daysDiff(task.expected_date, completionDate);
-      const _pushedDays = task.due_date ? _daysDiff(task.expected_date, task.due_date) : 0;
+      const _lateDays = _workdaysDiff(task.expected_date, completionDate);
+      const _pushedDays = task.due_date ? _workdaysDiff(task.expected_date, task.due_date) : 0;
       // 真的本人延遲(late > 3 且 late > pushed → 不是上游的鍋)
       if (_lateDays > 3 && _lateDays > _pushedDays) {
         const _r = prompt(`這個任務比原定 (${task.expected_date}) 晚了 ${_lateDays} 天完成\n請簡單寫個原因(選填,日後 PM 查 KPI 用):`, '');
@@ -14374,7 +14374,7 @@ window._devToggleTaskDone = async function(taskId, checked) {
     // 延遲/提早提示 — 只有 PM 或老闆才會彈出決策視窗
     const dueDate = task.due_date;
     if (dueDate && dueDate !== completionDate) {
-      const delta = _daysDiff(dueDate, completionDate);
+      const delta = _workdaysDiff(dueDate, completionDate);
       const isEarly = delta < 0;
       const isLate  = delta > 0;
       if (isEarly || isLate) {
@@ -15161,7 +15161,7 @@ window._devPmDecideTiming = async function(taskId) {
   if (!p || !task) return;
   const today = _localToday();
   const completedDate = task.completed_at ? task.completed_at.slice(0,10) : today;
-  const delta = _daysDiff(task.due_date || completedDate, completedDate);
+  const delta = _workdaysDiff(task.due_date || completedDate, completedDate);
   if (delta === 0) {
     // 沒差沒得選,寫 [pm_decided] 標記
     const _nowTag = `[pm_decided:${new Date().toISOString().slice(0,10)}]`;
@@ -15200,7 +15200,7 @@ window._devHandleTimingChange = function(projectId, taskId, deltaDays, completio
   });
 
   const rowsHtml = laterTasks.map((t, i) => {
-    const newDate = _shiftDate(t.due_date, deltaDays);
+    const newDate = _shiftWorkdays(t.due_date, deltaDays);
     return `<tr style="border-top:1px solid #eee">
       <td style="padding:5px 6px;text-align:center">
         <input type="checkbox" id="dt-shift-${t.id}" checked style="width:16px;height:16px;cursor:pointer;accent-color:${isLate?'#e65100':'#2e7d32'}">
@@ -15290,7 +15290,7 @@ window._devHandleTimingChange = function(projectId, taskId, deltaDays, completio
           const isDoneT = t.status === '完成';
           const isCancelT = t.status === '取消';
           const isLocked = isDoneT || isCancelT;
-          const newDateShift = isLocked ? (t.due_date||'—') : _shiftDate(t.due_date, deltaDays);
+          const newDateShift = isLocked ? (t.due_date||'—') : _shiftWorkdays(t.due_date, deltaDays);
           const statusChip = isDoneT
             ? `<span style="font-size:10px;background:#e8f5e9;color:#2e7d32;padding:1px 6px;border-radius:8px;margin-left:4px">已完成</span>`
             : isCancelT
@@ -15360,13 +15360,45 @@ window._devHandleTimingChange = function(projectId, taskId, deltaDays, completio
         }
       }
 
+      // 若選「保留原本間隔」:以完成日為起點,依本專案 expected_date 間距(開案時 PM 自訂)鏈式累加
+      let keepGapMap = null;
+      if (mode === 'shift') {
+        keepGapMap = {};
+        const baseDate = completionDate || _localToday();
+        const pipelines = [...new Set(toShift.map(t => t.pipeline))];
+        for (const pl of pipelines) {
+          const downstream = (p.dev_tasks||[])
+            .filter(dt => dt.pipeline === pl && dt.step_group === 'main' && (dt.order_num||0) > (task.order_num||0))
+            .sort((a,b) => (a.order_num||0) - (b.order_num||0));
+          let prevExpected = task.expected_date || task.due_date;
+          let prevNewDate = baseDate;
+          const map = {};
+          for (const dt of downstream) {
+            const gap = (prevExpected && dt.expected_date)
+              ? Math.max(0, _workdaysDiff(prevExpected, dt.expected_date))
+              : 1;
+            const newD = _shiftWorkdays(prevNewDate, gap);
+            map[dt.step_key] = newD;
+            prevExpected = dt.expected_date || prevExpected;
+            prevNewDate = newD;
+          }
+          keepGapMap[pl] = map;
+        }
+      }
+
       for (const t of toShift) {
         let newDate;
         if (mode === 'reflow') {
           newDate = reflowMap?.[t.pipeline]?.[t.step_key];
-          if (!newDate) continue; // 找不到對應 → 跳過
+          if (!newDate) continue;
+        } else if (mode === 'shift') {
+          newDate = keepGapMap?.[t.pipeline]?.[t.step_key];
+          if (!newDate) {
+            // 副線 / custom 任務沒進 map → fallback 到工作天位移
+            newDate = _shiftWorkdays(t.due_date, deltaDays);
+          }
         } else {
-          newDate = _shiftDate(t.due_date, deltaDays);
+          newDate = _shiftWorkdays(t.due_date, deltaDays);
         }
         // 上游造成 → baseline(expected_date)跟著推,等於「赦免」下游
         // 本人造成 → 只動 due_date,下游 baseline 維持(他們之後要加油)
@@ -15426,11 +15458,35 @@ window._devHandleTimingChange = function(projectId, taskId, deltaDays, completio
       }
       return result;
     };
+    // shift 預覽:用本專案 expected_date 間距從完成日鏈式累加
+    const _buildKeepGapMap = () => {
+      const result = {};
+      const pls = [...new Set(laterTasks.map(t => t.pipeline).filter(Boolean))];
+      for (const pl of pls) {
+        const downstream = (p.dev_tasks||[])
+          .filter(dt => dt.pipeline === pl && dt.step_group === 'main' && (dt.order_num||0) > (task.order_num||0))
+          .sort((a,b) => (a.order_num||0) - (b.order_num||0));
+        let prevExpected = task.expected_date || task.due_date;
+        let prevNewDate = _basePreview;
+        const map = {};
+        for (const dt of downstream) {
+          const gap = (prevExpected && dt.expected_date)
+            ? Math.max(0, _workdaysDiff(prevExpected, dt.expected_date))
+            : 1;
+          const newD = _shiftWorkdays(prevNewDate, gap);
+          map[dt.step_key] = newD;
+          prevExpected = dt.expected_date || prevExpected;
+          prevNewDate = newD;
+        }
+        result[pl] = map;
+      }
+      return result;
+    };
     const _applyPreview = () => {
       const mode = document.querySelector('input[name="dt-mode"]:checked')?.value || 'shift';
       const reflowMap = mode === 'reflow' ? _buildReflowMap() : null;
+      const keepGapMap = mode === 'shift' ? _buildKeepGapMap() : null;
       document.querySelectorAll('.dt-newdate').forEach(td => {
-        // 鎖住的(已完成/已取消)永遠不動
         if (td.dataset.locked === '1') {
           td.textContent = td.dataset.origDue || '—';
           td.style.color = '#999';
@@ -15441,16 +15497,17 @@ window._devHandleTimingChange = function(projectId, taskId, deltaDays, completio
           td.style.color = '#999';
           return;
         }
+        const pl = td.dataset.pipeline;
+        const sk = td.dataset.stepKey;
         if (mode === 'reflow') {
-          const pl = td.dataset.pipeline;
-          const sk = td.dataset.stepKey;
           const d = reflowMap?.[pl]?.[sk] || td.dataset.shiftDate;
           td.textContent = d;
           td.style.color = isLate ? '#e65100' : '#2e7d32';
           return;
         }
-        // shift
-        td.textContent = td.dataset.shiftDate || '—';
+        // shift(保留原本間隔)— 主線 main 用 gap map,副線 / custom fallback 到工作天位移
+        const d = keepGapMap?.[pl]?.[sk] || td.dataset.shiftDate;
+        td.textContent = d;
         td.style.color = isLate ? '#e65100' : '#2e7d32';
       });
     };
