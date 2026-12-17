@@ -39056,15 +39056,43 @@ async function _puSyncAssignCalendar(purchaseRow) {
   if (purchaseRow.assign_event_id) {
     await _puRemoveSubtaskFromEvent(purchaseRow.assign_event_id, purchaseRow.id);
   }
-  const { data: existing } = await db.from('calendar_events').select('*')
-    .eq('event_type','purchase_assign').eq('event_date', dueDate).is('completed_at', null).maybeSingle();
-  if (existing) {
-    const subs = existing.subtasks || [];
-    const idx = subs.findIndex(s => s.purchase_id === purchaseRow.id);
-    if (idx >= 0) subs[idx] = newSub; else subs.push(newSub);
-    const assigneeIds = [...new Set(subs.map(s => s.assignee_id).filter(Boolean))];
-    await db.from('calendar_events').update({ subtasks: subs, assignee_ids: assigneeIds, title: '採購申請待指派' }).eq('id', existing.id);
-    return existing.id;
+  // 撈同天所有未完成的待指派事件(可能歷史殘留多筆)
+  const { data: existingList } = await db.from('calendar_events').select('*')
+    .eq('event_type','purchase_assign')
+    .eq('event_date', dueDate)
+    .is('completed_at', null)
+    .order('created_at', { ascending: true });
+  if (existingList && existingList.length > 0) {
+    // master = 最早建的那筆,把其餘 subtasks 合併進去,其餘刪掉
+    const master = existingList[0];
+    const mergedSubs = [];
+    const seen = new Set();
+    for (const ev of existingList) {
+      for (const s of (ev.subtasks || [])) {
+        const key = s.purchase_id || s.id || s.text;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        mergedSubs.push(s);
+      }
+    }
+    const idx = mergedSubs.findIndex(s => s.purchase_id === purchaseRow.id);
+    if (idx >= 0) mergedSubs[idx] = newSub;
+    else if (!seen.has(purchaseRow.id)) mergedSubs.push(newSub);
+    const assigneeIds = [...new Set(mergedSubs.map(s => s.assignee_id).filter(Boolean))];
+    await db.from('calendar_events').update({
+      subtasks: mergedSubs,
+      assignee_ids: assigneeIds,
+      title: '採購申請待指派',
+    }).eq('id', master.id);
+    // 把重複的其餘事件刪掉
+    if (existingList.length > 1) {
+      const dupIds = existingList.slice(1).map(ev => ev.id);
+      await db.from('calendar_events').delete().in('id', dupIds);
+      try {
+        await db.from('purchase_requests').update({ assign_event_id: master.id }).in('assign_event_id', dupIds);
+      } catch(e) { console.warn('[assign merge] remap', e); }
+    }
+    return master.id;
   }
   const { data } = await db.from('calendar_events').insert({
     title: '採購申請待指派',
