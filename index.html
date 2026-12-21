@@ -39064,11 +39064,13 @@ async function _puSyncAssignCalendar(purchaseRow) {
     .order('created_at', { ascending: true });
   if (existingList && existingList.length > 0) {
     // master = 最早建的那筆,把其餘 subtasks 合併進去,其餘刪掉
+    // 只保留「未完成」的子任務(已完成的 = 歷史採購單,不帶入新事件避免畫面擁擠)
     const master = existingList[0];
     const mergedSubs = [];
     const seen = new Set();
     for (const ev of existingList) {
       for (const s of (ev.subtasks || [])) {
+        if (s.done) continue;  // 歷史已完成的子任務不帶入
         const key = s.purchase_id || s.id || s.text;
         if (seen.has(key)) continue;
         seen.add(key);
@@ -39262,11 +39264,12 @@ async function _puCreateQcReminder(purchaseRow) {
 
   if (existingList && existingList.length > 0) {
     const master = existingList[0];
-    // 合併所有重複事件的 subtasks 到 master
+    // 合併所有重複事件的 subtasks 到 master(只保留未完成,避免歷史已完成的堆積)
     const mergedSubs = [];
     const seenKeys = new Set();
     for (const ev of existingList) {
       for (const s of (ev.subtasks || [])) {
+        if (s.done) continue;
         const key = s.purchase_id || s.id || s.text;
         if (seenKeys.has(key)) continue;
         seenKeys.add(key);
