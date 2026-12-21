@@ -28350,17 +28350,30 @@ function renderJournal() {
       return ids.includes(userId);
     });
     if (!evs.length) return null;
-    // 任何一筆是全天 → fullDay。全天 = 無 start_time 或 09:00~18:00 範圍
+    // 多日請假:
+    //  · 起始日 → start_time ~ 18:00
+    //  · 結束日 → 09:00 ~ end_time
+    //  · 中段日 → 整天
+    //  · 若覆蓋 ≤09 ~ ≥18 → 整天
     let fullDay = false;
     const ranges = [];
     for (const ev of evs) {
+      const sd = ev.start_date || '';
+      const ed = ev.end_date || ev.start_date || '';
+      const isStartDay = dateStr === sd;
+      const isEndDay   = dateStr === ed;
       const st = (ev.start_time||'').slice(0,5);
       const et = (ev.end_time||'').slice(0,5);
-      if (!st) { fullDay = true; ranges.push('全天'); continue; }
-      const sh = parseInt(st.slice(0,2));
-      const eh = et ? parseInt(et.slice(0,2)) : null;
-      if (sh <= 9 && (eh==null || eh >= 18)) { fullDay = true; ranges.push('全天'); continue; }
-      ranges.push(`${sh}-${eh ?? ''}`);
+      // 無任何時間
+      if (!st && !et) { fullDay = true; ranges.push('全天'); continue; }
+      // 中段日
+      if (!isStartDay && !isEndDay) { fullDay = true; ranges.push('全天'); continue; }
+      let sh = isStartDay && st ? parseInt(st.slice(0,2)) : 9;
+      let eh = isEndDay   && et ? parseInt(et.slice(0,2)) : 18;
+      if (isNaN(sh)) sh = 9;
+      if (isNaN(eh)) eh = 18;
+      if (sh <= 9 && eh >= 18) { fullDay = true; ranges.push('全天'); continue; }
+      ranges.push(`${sh}-${eh}`);
     }
     return { fullDay, timeRange: ranges.join(','), title: evs.map(e=>e.title).filter(Boolean).join('·') || '請假' };
   };
@@ -28747,13 +28760,20 @@ function renderJournal() {
       let fullDay = false;
       const ranges = [];
       for (const ev of evs) {
+        const sd = ev.start_date || '';
+        const ed = ev.end_date || ev.start_date || '';
+        const isStartDay = dateStr === sd;
+        const isEndDay   = dateStr === ed;
         const st = (ev.start_time||'').slice(0,5);
         const et = (ev.end_time||'').slice(0,5);
-        if (!st) { fullDay = true; ranges.push('全天'); continue; }
-        const sh = parseInt(st.slice(0,2));
-        const eh = et ? parseInt(et.slice(0,2)) : null;
-        if (sh <= 9 && (eh==null || eh >= 18)) { fullDay = true; ranges.push('全天'); continue; }
-        ranges.push(`${sh}-${eh ?? ''}`);
+        if (!st && !et) { fullDay = true; ranges.push('全天'); continue; }
+        if (!isStartDay && !isEndDay) { fullDay = true; ranges.push('全天'); continue; }
+        let sh = isStartDay && st ? parseInt(st.slice(0,2)) : 9;
+        let eh = isEndDay   && et ? parseInt(et.slice(0,2)) : 18;
+        if (isNaN(sh)) sh = 9;
+        if (isNaN(eh)) eh = 18;
+        if (sh <= 9 && eh >= 18) { fullDay = true; ranges.push('全天'); continue; }
+        ranges.push(`${sh}-${eh}`);
       }
       return { fullDay, timeRange: ranges.join(','), title: evs.map(e=>e.title).filter(Boolean).join('·') || '請假' };
     };
