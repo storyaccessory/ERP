@@ -29271,16 +29271,11 @@ window.modalEditJournal = async function(existingId = null, forceNew = false) {
   const existingFields = existing?.fields || {};
 
   // 補填範圍上限工作天數
+  // 🔧 臨時放寬:整月都可補填(之後要改回 3 個工作天的話把下面的 _jnlMinDate 恢復成工作天版本)
   const JNL_BACKFILL_WORKDAYS = 3;
   const _jnlMinDate = (() => {
-    const d = new Date(today+'T00:00:00');
-    let workDaysBack = 0;
-    while (workDaysBack < JNL_BACKFILL_WORKDAYS) {
-      d.setDate(d.getDate() - 1);
-      const dow = d.getDay();
-      if (dow !== 0 && dow !== 6) workDaysBack++;
-    }
-    return _localDateStr(d);
+    // 臨時:當月 1 號為最早可補填日
+    return today.slice(0,7) + '-01';
   })();
 
   // 近 3 個工作天漏填(給 Layer 1 modal 頂部警示用)
@@ -29358,7 +29353,7 @@ window.modalEditJournal = async function(existingId = null, forceNew = false) {
         ? `<span style="font-size:13px;color:var(--text);font-weight:600">${logDate}</span>`
         : `<input type="date" id="jnl-log-date" value="${today}" min="${_jnlMinDate}" max="${today}"
              style="padding:4px 8px;border:1px solid var(--border);border-radius:6px;font-size:13px;background:#fff;color:var(--text)">
-           <span style="font-size:11px;color:var(--muted)">(可補填近 3 個工作天內,週末不計入)</span>`}
+           <span style="font-size:11px;color:var(--muted)">(臨時開放:本月都可補填)</span>`}
       <span style="color:var(--muted)">·</span>
       <span>${myName}</span>
     </div>
@@ -29515,7 +29510,7 @@ window.modalEditJournal = async function(existingId = null, forceNew = false) {
       const _picked = document.getElementById('jnl-log-date')?.value || '';
       const _dateToUse = existing ? logDate : (_picked || today);
       if (!existing && (_dateToUse > today || _dateToUse < _jnlMinDate)) {
-        showToast(`只能補填今天起前 ${JNL_BACKFILL_WORKDAYS} 個工作天內的日誌(週末不計入)`, 'error');
+        showToast(`只能補填本月範圍內的日誌`, 'error');
         return;
       }
       // 若補填的那天已有 log → 改為更新那筆
