@@ -39266,22 +39266,19 @@ async function _puCreateQcReminder(purchaseRow) {
     await _puRemoveSubtaskFromEvent(purchaseRow.qc_event_id, purchaseRow.id);
   }
 
-  // 找同截止日既有 QC 事件(不再限定申請人 → 同天所有申請人共用一個事件)
-  // 用 select 撈全部,若歷史重複建了多筆就併回第一筆,其餘標完成 + 刪掉
+  // 找同截止日所有 QC 事件(含已完成的 — 一天只留一筆,保留完整歷史)
   const { data: existingList } = await db.from('calendar_events').select('*')
     .eq('event_type', 'qc')
     .eq('event_date', dueDate)
-    .is('completed_at', null)
     .order('created_at', { ascending: true });
 
   if (existingList && existingList.length > 0) {
     const master = existingList[0];
-    // 合併所有重複事件的 subtasks 到 master(只保留未完成,避免歷史已完成的堆積)
+    // 合併所有同天事件的 subtasks(含已完成的 — 一天一筆,保留完整歷史)
     const mergedSubs = [];
     const seenKeys = new Set();
     for (const ev of existingList) {
       for (const s of (ev.subtasks || [])) {
-        if (s.done) continue;
         const key = s.purchase_id || s.id || s.text;
         if (seenKeys.has(key)) continue;
         seenKeys.add(key);
@@ -39293,10 +39290,12 @@ async function _puCreateQcReminder(purchaseRow) {
     if (idx >= 0) mergedSubs[idx] = newSub;
     else if (!seenKeys.has(purchaseRow.id)) mergedSubs.push(newSub);
     const assigneeIds = [...new Set(mergedSubs.map(s => s.assignee_id).filter(Boolean))];
+    const allDone = mergedSubs.length > 0 && mergedSubs.every(s => s.done);
     await db.from('calendar_events').update({
       subtasks: mergedSubs,
       title: '外購品點數量入庫',
       assignee_ids: assigneeIds,
+      completed_at: allDone ? (master.completed_at || new Date().toISOString()) : null,
     }).eq('id', master.id);
     // 把其他重複事件刪掉(它們的 subtasks 已併進 master)
     if (existingList.length > 1) {
