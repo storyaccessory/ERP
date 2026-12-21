@@ -28436,12 +28436,19 @@ function renderJournal() {
       });
       if (!evs.length) return null;
       for (const ev of evs) {
+        const sd = ev.start_date || '';
+        const ed = ev.end_date || ev.start_date || '';
+        const isStartDay = ds === sd;
+        const isEndDay   = ds === ed;
         const st = (ev.start_time||'').slice(0,5);
-        if (!st) return { fullDay: true };
-        const sh = parseInt(st.slice(0,2));
         const et = (ev.end_time||'').slice(0,5);
-        const eh = et ? parseInt(et.slice(0,2)) : null;
-        if (sh <= 9 && (eh==null || eh >= 18)) return { fullDay: true };
+        if (!st && !et) return { fullDay: true };
+        if (!isStartDay && !isEndDay) return { fullDay: true };
+        let sh = isStartDay && st ? parseInt(st.slice(0,2)) : 9;
+        let eh = isEndDay   && et ? parseInt(et.slice(0,2)) : 18;
+        if (isNaN(sh)) sh = 9;
+        if (isNaN(eh)) eh = 18;
+        if (sh <= 9 && eh >= 18) return { fullDay: true };
       }
       return { fullDay: false };
     };
@@ -29302,12 +29309,19 @@ window.modalEditJournal = async function(existingId = null, forceNew = false) {
       });
       if (!evs.length) return null;
       for (const ev of evs) {
+        const sd = ev.start_date || '';
+        const ed = ev.end_date || ev.start_date || '';
+        const isStartDay = ds === sd;
+        const isEndDay   = ds === ed;
         const st = (ev.start_time||'').slice(0,5);
-        if (!st) return { fullDay: true };
-        const sh = parseInt(st.slice(0,2));
         const et = (ev.end_time||'').slice(0,5);
-        const eh = et ? parseInt(et.slice(0,2)) : null;
-        if (sh <= 9 && (eh==null || eh >= 18)) return { fullDay: true };
+        if (!st && !et) return { fullDay: true };
+        if (!isStartDay && !isEndDay) return { fullDay: true };
+        let sh = isStartDay && st ? parseInt(st.slice(0,2)) : 9;
+        let eh = isEndDay   && et ? parseInt(et.slice(0,2)) : 18;
+        if (isNaN(sh)) sh = 9;
+        if (isNaN(eh)) eh = 18;
+        if (sh <= 9 && eh >= 18) return { fullDay: true };
       }
       return { fullDay: false };
     };
