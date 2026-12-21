@@ -39153,12 +39153,23 @@ async function _puSyncCalendar(purchaseRow) {
   if (existingList && existingList.length > 1) {
     const allSubs = [...(existing.subtasks||[])];
     const seenIds = new Set(allSubs.map(s => s.id));
+    const seenPids = new Set(allSubs.map(s => s.purchase_id).filter(Boolean));
     for (let k = 1; k < existingList.length; k++) {
       for (const s of (existingList[k].subtasks||[])) {
-        if (!seenIds.has(s.id)) { allSubs.push(s); seenIds.add(s.id); }
+        // 以 id 和 purchase_id 兩層 dedup,避免歷史重複
+        if (seenIds.has(s.id)) continue;
+        if (s.purchase_id && seenPids.has(s.purchase_id)) continue;
+        allSubs.push(s);
+        seenIds.add(s.id);
+        if (s.purchase_id) seenPids.add(s.purchase_id);
       }
     }
-    await db.from('calendar_events').delete().in('id', existingList.slice(1).map(e => e.id));
+    const dupIds = existingList.slice(1).map(e => e.id);
+    await db.from('calendar_events').delete().in('id', dupIds);
+    // 把指向被刪事件的 purchase_requests remap 到 master
+    try {
+      await db.from('purchase_requests').update({ calendar_event_id: existing.id }).in('calendar_event_id', dupIds);
+    } catch(e) { console.warn('[purchase merge] remap', e); }
     existing = { ...existing, subtasks: allSubs };
   }
 
