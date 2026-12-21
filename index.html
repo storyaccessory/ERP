@@ -39056,21 +39056,19 @@ async function _puSyncAssignCalendar(purchaseRow) {
   if (purchaseRow.assign_event_id) {
     await _puRemoveSubtaskFromEvent(purchaseRow.assign_event_id, purchaseRow.id);
   }
-  // 撈同天所有未完成的待指派事件(可能歷史殘留多筆)
+  // 撈同天所有待指派事件(含已完成的,一天只留一筆)
   const { data: existingList } = await db.from('calendar_events').select('*')
     .eq('event_type','purchase_assign')
     .eq('event_date', dueDate)
-    .is('completed_at', null)
     .order('created_at', { ascending: true });
   if (existingList && existingList.length > 0) {
-    // master = 最早建的那筆,把其餘 subtasks 合併進去,其餘刪掉
-    // 只保留「未完成」的子任務(已完成的 = 歷史採購單,不帶入新事件避免畫面擁擠)
+    // master = 最早建的那筆,把其餘事件的 subtasks 合併進去,其餘刪掉
+    // 已完成的子任務也保留(當歷史),合進同一筆事件
     const master = existingList[0];
     const mergedSubs = [];
     const seen = new Set();
     for (const ev of existingList) {
       for (const s of (ev.subtasks || [])) {
-        if (s.done) continue;  // 歷史已完成的子任務不帶入
         const key = s.purchase_id || s.id || s.text;
         if (seen.has(key)) continue;
         seen.add(key);
@@ -39081,12 +39079,15 @@ async function _puSyncAssignCalendar(purchaseRow) {
     if (idx >= 0) mergedSubs[idx] = newSub;
     else if (!seen.has(purchaseRow.id)) mergedSubs.push(newSub);
     const assigneeIds = [...new Set(mergedSubs.map(s => s.assignee_id).filter(Boolean))];
-    await db.from('calendar_events').update({
+    // 若全部子任務都完成 → 事件標完成;有未完成 → 恢復 active(清掉 completed_at)
+    const allDone = mergedSubs.length > 0 && mergedSubs.every(s => s.done);
+    const upd = {
       subtasks: mergedSubs,
       assignee_ids: assigneeIds,
       title: '採購申請待指派',
-    }).eq('id', master.id);
-    // 把重複的其餘事件刪掉
+      completed_at: allDone ? (master.completed_at || new Date().toISOString()) : null,
+    };
+    await db.from('calendar_events').update(upd).eq('id', master.id);
     if (existingList.length > 1) {
       const dupIds = existingList.slice(1).map(ev => ev.id);
       await db.from('calendar_events').delete().in('id', dupIds);
