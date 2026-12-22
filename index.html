@@ -14113,12 +14113,10 @@ async function _devFinalizeTaskComplete(projectId, taskId, reviewResults, opts =
     const p0 = state.data.dev.find(x => x.id === projectId);
     const allTasks = (p0?.dev_tasks||[]);
 
-    // 找「量產發包」的 order_num 當 insert 位置;找不到就放在最後
-    const prodTask = allTasks
-      .filter(t => t.step_group === 'main' && (t.step_key === 'production_deploy' || /量產發包/.test(t.step_name||'')))
-      .sort((a,b) => (a.order_num||0) - (b.order_num||0))[0];
+    // Insert 位置:本審查任務的下一位(= task.order_num + 1)
+    // 這樣 v2 重做任務就會緊接在失敗的審查後面,不會跑到整個 pipeline 最尾端
     const maxOrder = Math.max(0, ...allTasks.map(t => t.order_num||0));
-    const insertBefore = prodTask ? (prodTask.order_num||maxOrder+1) : (maxOrder + 1);
+    const insertBefore = (task.order_num || maxOrder) + 1;
 
     // 算每個 v2 任務要用的工作天(第一個用使用者輸入,其餘用模板預設)
     const _templateDays = (pipeline, stepKey) => {
