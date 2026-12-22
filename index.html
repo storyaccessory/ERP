@@ -13923,8 +13923,10 @@ function _devOpenReviewModal(project, task) {
     if (t.step_group !== 'main') return false;
     if ((t.order_num||0) >= (task.order_num||0)) return false;
     if (t.status === '取消') return false;
-    // 重做只需要打樣相關 step,不包含工廠發包檔 / 找工廠
-    if (t.step_key === 'factory_file' || t.step_key === 'factory_search') return false;
+    // 重做只需要打樣相關 step,不包含:
+    //   · 工廠發包檔(factory_file) · 找工廠(factory_search)
+    //   · 3D 鑄造蠟列印(wax_print) — 打樣沒過 3D 不需要重做
+    if (['factory_file','factory_search','wax_print'].includes(t.step_key)) return false;
     const step = _findStepDef(t.pipeline, t.step_key);
     return step?.stage === curStage;
   }).sort((a,b) => (a.order_num||0) - (b.order_num||0));
