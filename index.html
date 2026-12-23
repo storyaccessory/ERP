@@ -27471,8 +27471,14 @@ function _renderBookingWeek(bd, today) {
               const isWeekend = dow === 0 || dow === 6;
               const isToday = d === today;
               const dayRecords = records.filter(r => r.booking_date === d && r.status !== '已取消');
-              const isHoliday = dayRecords.some(r => r.source === '公休日');
-              const holidayNote = isHoliday ? (dayRecords.find(r=>r.source==='公休日')?.notes || '公休') : '';
+              // 國定假日自動視為公休日,無需手動標記
+              const twHoliName = (typeof TW_HOLIDAYS !== 'undefined') ? TW_HOLIDAYS[d] : null;
+              const isTwHoliday = !!twHoliName;
+              const hasManualHoliday = dayRecords.some(r => r.source === '公休日');
+              const isHoliday = hasManualHoliday || isTwHoliday;
+              const holidayNote = hasManualHoliday
+                ? (dayRecords.find(r=>r.source==='公休日')?.notes || '公休')
+                : (isTwHoliday ? twHoliName : '');
               const bgColor = isHoliday ? '#fef3f3' : isWeekend ? '#f5f5f5' : isToday ? 'var(--accent-light)' : 'inherit';
               const txtColor = isHoliday ? '#e53935' : isWeekend ? '#bbb' : isToday ? 'var(--accent-dark)' : 'var(--text)';
               return `<th style="padding:8px 4px;text-align:center;font-size:12px;border-right:1px solid var(--border);border-bottom:2px solid var(--border);width:calc((100% - 72px)/7);background:${bgColor}">
@@ -27515,7 +27521,9 @@ function _renderBookingWeek(bd, today) {
                 const activeHere   = bks.filter(b => b.status !== '已取消');
                 const isDirectBooked  = activeHere.length > 0;
                 const isPast = d < today;
-                const isHolidayDay = records.some(r => r.booking_date === d && r.source === '公休日' && r.status !== '已取消');
+                // 公休日:手動標 + 國定假日
+                const isTwHoliDay = typeof TW_HOLIDAYS !== 'undefined' && !!TW_HOLIDAYS[d];
+                const isHolidayDay = isTwHoliDay || records.some(r => r.booking_date === d && r.source === '公休日' && r.status !== '已取消');
                 const isMonRule = !isDirectBooked && dow2===1 && slotHour < 16;
                 // 18:00/18:30 預設人工封鎖(對外不開放;接待人員可手動開放)
                 const isEveningLock = !isDirectBooked && BOOKING_SLOTS_LOCKED_DEFAULT.has(slot);
