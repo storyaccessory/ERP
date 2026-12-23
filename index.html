@@ -27387,8 +27387,12 @@ function _renderBookingMonth(bd, today) {
             const inMonth = dt.getMonth()===month;
             const isToday = d===today;
             const allRecs = dayBookings[d]||[];
-            const isHoliday = isWeekend || allRecs.some(r=>r.source==='公休日');
+            // 國定假日(來自 TW_HOLIDAYS)也算公休
+            const twHoliNameM = typeof TW_HOLIDAYS !== 'undefined' ? TW_HOLIDAYS[d] : null;
+            const hasManualHoliday = allRecs.some(r=>r.source==='公休日');
+            const isHoliday = isWeekend || hasManualHoliday || !!twHoliNameM;
             const holidayRec = allRecs.find(r=>r.source==='公休日');
+            const holidayLabel = hasManualHoliday ? (holidayRec?.notes || '公休') : (twHoliNameM || '');
             const isPast = d<today;
             let bg = '#fff';
             if (!inMonth) bg='#f8f9fa'; else if (isHoliday) bg='#fff5f5'; else if (isPast) bg='#fafafa';
@@ -27399,8 +27403,8 @@ function _renderBookingMonth(bd, today) {
               .sort((a,b) => (a.time_slot||'').localeCompare(b.time_slot||''));
 
             let content = '';
-            if (isHoliday && !isWeekend && holidayRec) {
-              content = `<div style="font-size:10px;color:#e53935;margin-top:2px">${holidayRec.notes||'公休'}</div>`;
+            if (isHoliday && !isWeekend && holidayLabel) {
+              content = `<div style="font-size:10px;color:#e53935;margin-top:2px">${holidayLabel}</div>`;
             } else if (isWeekend) {
               content = `<div style="font-size:10px;color:#ddd;margin-top:2px">${dow===0?'週日':'週六'}</div>`;
             } else if (activeBookings.length > 0) {
